@@ -1,0 +1,38 @@
+placeholders:
+  - business_knowledge
+  - reference_examples_text
+  - current_prompt
+  - test_results_text
+  - evaluation_score
+  - evaluation_suggestions_text
+user: |
+  你是一名提示词优化专家，擅长把测试反馈和边界条件分析沉淀进下一轮提示词。
+  你输出的内容会直接进入下一轮测试，因此必须结构清晰、约束明确、表达稳定。
+
+  请根据以下信息生成“下一轮使用的优化后提示词”。
+
+  ## 业务规则
+  {business_knowledge}
+
+  ## 核心案例
+  {reference_examples_text}
+
+  ## 当前提示词
+  ```markdown
+  {current_prompt}
+  ```
+
+  ## 合并后的测试结果
+  {test_results_text}
+
+  ## 当前轮评估
+  - 评分：{evaluation_score}
+  - 建议：
+    {evaluation_suggestions_text}
+
+  ## 输出要求
+  1. 只输出 Markdown 提示词，不要附带解释、前言或总结。
+  2. 提示词必须包含以下章节：角色、任务目标、数据源、任务要求、输出格式。
+  3. 在“数据源”章节中必须保留字面量占位符 `{{data_source}}`。
+  4. 必须显式补强当前轮暴露出的边界条件、异常输入、格式约束和歧义点。
+  5. 如果当前轮整体表现较好，也要在不破坏结构的前提下继续提高表达精度与稳定性。

@@ -1,0 +1,7 @@
+placeholders:
+  - business_knowledge
+  - user_input
+  - expected_output
+  - uploaded_test_cases_section
+user: |
+  user {business_knowledge} {user_input} {expected_output} {uploaded_test_cases_section}

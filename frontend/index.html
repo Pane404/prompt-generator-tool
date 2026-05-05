@@ -1,0 +1,153 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>提示词生成器</title>
+  <link rel="stylesheet" href="/static/assets/css/app.css">
+</head>
+<body>
+  <div class="app-container">
+    <header class="header">
+      <h1>提示词生成器</h1>
+      <p>AI 驱动的提示词工程工具</p>
+    </header>
+
+    <div class="main-grid">
+      <aside class="glass-panel left-panel">
+        <div class="panel-header">
+          <div>
+            <div class="panel-title">输入数据</div>
+            <p class="panel-copy">把业务规则、核心样例和测试集交给我们，逐轮打磨出可复用的高质量提示词。</p>
+          </div>
+          <div class="status-badge" id="appStatusBadge">待开始</div>
+        </div>
+
+        <form id="promptForm">
+          <div class="form-group">
+            <div class="form-label">
+              <span>业务知识 / 规则</span>
+              <button type="button" class="cyber-btn preview-trigger" data-field="businessKnowledge" data-title="BUSINESS-KNOWLEDGE.MD">Preview</button>
+            </div>
+            <textarea id="businessKnowledge" class="cyber-input" rows="4" placeholder="请输入您的业务知识或规则..."></textarea>
+          </div>
+
+          <div class="form-group">
+            <div class="form-label">
+              <span>示例输入</span>
+              <button type="button" class="cyber-btn preview-trigger" data-field="userInput" data-title="INPUT.MD">Preview</button>
+            </div>
+            <textarea id="userInput" class="cyber-input" rows="4" placeholder="示例用户输入..."></textarea>
+          </div>
+
+          <div class="form-group">
+            <div class="form-label">
+              <span>期望输出</span>
+              <button type="button" class="cyber-btn preview-trigger" data-field="expectedOutput" data-title="OUTPUT.MD">Preview</button>
+            </div>
+            <textarea id="expectedOutput" class="cyber-input" rows="4" placeholder="期望输出..."></textarea>
+          </div>
+
+          <div class="form-group">
+            <div class="form-label">
+              <span>测试数据对（可选，最多 10 条）</span>
+            </div>
+            <div class="cyber-file-wrapper" id="fileWrapper">
+              <input id="excelFile" name="excelFile" type="file" accept=".xlsx,.xls">
+              <div class="cyber-file-label" id="fileLabel">[ 点击上传或拖拽 Excel 文件 ]</div>
+            </div>
+            <p class="hint-text">Excel 需要包含两列：用户输入、期望输出。</p>
+          </div>
+
+          <div class="form-group tips-group">
+            <p class="helper-copy">后端不会保存业务结果，终版请及时复制或下载到本地。</p>
+          </div>
+
+          <div class="btn-group">
+            <button type="submit" class="cyber-btn-primary" id="submitBtn">
+              <span>⚡ 开始生成</span>
+            </button>
+            <button type="button" class="cyber-btn-danger" id="cancelBtn">
+              <span>■ 取消</span>
+            </button>
+          </div>
+
+          <div class="status-stack">
+            <div class="status-badge muted" id="streamStatePill">待开始</div>
+            <p id="statusLine" class="status-line">准备就绪。填写规则和一个核心示例后，我们就可以开始迭代。</p>
+          </div>
+        </form>
+      </aside>
+
+      <div class="right-panel">
+        <section class="sub-panel log-panel">
+          <div class="sub-panel-header">
+            <div>
+              <div class="sub-panel-title">轮次日志</div>
+              <p class="sub-panel-copy">按轮次查看三个过程，阶段块仅查看单项内容。</p>
+            </div>
+            <div id="roundDots" class="iteration-nav" aria-label="轮次导航"></div>
+          </div>
+          <div id="iterationResults" class="process-log empty-state"></div>
+        </section>
+
+        <section class="sub-panel output-panel">
+          <div class="sub-panel-header output-header">
+            <div class="output-copy">
+              <div class="sub-panel-title" id="outputTitle">模型输出</div>
+              <p id="outputMeta" class="output-meta">右侧实时展示当前阶段内容。终版请及时保存。</p>
+            </div>
+            <div id="outputActions" class="output-actions hidden">
+              <div class="output-action-row">
+                <button type="button" class="cyber-btn" id="finalEditBtn">Edit</button>
+                <button type="button" class="cyber-btn" id="finalCopyBtn">Copy</button>
+              </div>
+              <div class="output-action-row">
+                <button type="button" class="cyber-btn" id="finalDownloadBtn">Download MD</button>
+                <button type="button" class="cyber-btn" id="finalReportBtn">Download Report</button>
+                <button type="button" class="cyber-btn" id="finalJsonBtn">Download JSON</button>
+              </div>
+            </div>
+          </div>
+          <div id="finalPrompt" class="model-output stage-mode">
+            <div id="outputViewer" class="output-content markdown-surface empty-copy">等待开始。</div>
+            <textarea id="outputEditor" class="output-editor hidden" spellcheck="false"></textarea>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <div id="editorModal" class="modal-overlay hidden" aria-hidden="true">
+    <div class="cyber-modal">
+      <div class="modal-header">
+        <span class="modal-title" id="editorModalTitle">VIEWER</span>
+        <div class="modal-actions">
+          <button type="button" class="cyber-btn" id="editorToggleBtn">EDIT</button>
+          <button type="button" class="cyber-btn-primary" id="editorCloseBtn">CLOSE &amp; SAVE</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <textarea id="editorModalInput" class="modal-editor hidden" spellcheck="false"></textarea>
+        <div id="editorModalPreview" class="modal-viewer markdown-surface"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="previewModal" class="modal-overlay hidden" aria-hidden="true">
+    <div class="cyber-modal preview-modal">
+      <div class="modal-header">
+        <span class="modal-title" id="previewModalTitle">PREVIEW</span>
+        <div class="modal-actions">
+          <button type="button" class="cyber-btn-primary" id="previewCloseBtn">CLOSE</button>
+        </div>
+      </div>
+      <div id="previewModalContent" class="modal-body modal-viewer markdown-surface"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="/static/assets/js/core/app.js"></script>
+</body>
+</html>

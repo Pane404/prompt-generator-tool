@@ -1,0 +1,7 @@
+placeholders:
+  - business_knowledge
+  - reference_examples_text
+  - current_prompt
+  - test_results_text
+user: |
+  eval {business_knowledge} {reference_examples_text} {current_prompt} {test_results_text}

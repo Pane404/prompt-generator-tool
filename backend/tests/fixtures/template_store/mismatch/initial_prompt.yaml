@@ -1,0 +1,4 @@
+placeholders:
+  - business_knowledge
+user: |
+  user {user_input}

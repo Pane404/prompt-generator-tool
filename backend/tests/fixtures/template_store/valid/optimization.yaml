@@ -1,0 +1,9 @@
+placeholders:
+  - business_knowledge
+  - reference_examples_text
+  - current_prompt
+  - test_results_text
+  - evaluation_score
+  - evaluation_suggestions_text
+user: |
+  opt {business_knowledge} {reference_examples_text} {current_prompt} {test_results_text} {evaluation_score} {evaluation_suggestions_text}
