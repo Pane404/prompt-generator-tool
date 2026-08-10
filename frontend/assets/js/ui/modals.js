@@ -1,6 +1,4 @@
-﻿import { renderMarkdownInto } from "../content/markdown.js";
-
-import { renderMarkdownInto as renderMarkdownIntoSafe } from "../content/markdown_engine.js";
+﻿import { renderMarkdownInto as renderMarkdownIntoSafe } from "../content/markdown_engine.js";
 
 function toggleModal(element, visible) {
   element.classList.toggle("hidden", !visible);

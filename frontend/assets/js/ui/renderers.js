@@ -1,9 +1,7 @@
-﻿import { renderMarkdownInto } from "../content/markdown.js";
-import { renderMarkdownInto as renderMarkdownIntoSafe } from "../content/markdown_engine.js";
+﻿import { renderMarkdownInto as renderMarkdownIntoSafe } from "../content/markdown_engine.js";
 import {
   formatEvaluationMarkdown,
   formatPromptMarkdown,
-  formatRoundSummaryMarkdown,
   formatTestResultsMarkdown,
   stageLabel,
   summarizeEvaluation,

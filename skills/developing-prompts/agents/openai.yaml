@@ -1,0 +1,4 @@
+interface:
+  display_name: "业务提示词生成与开发"
+  short_description: "生成或优化证据可追溯、可复核的业务提示词"
+  default_prompt: "使用 $developing-prompts 引导我根据生成需求、业务规则、样例和测试数据对开发 Prompt，提示可能遗漏的边界条件，并执行最多五轮、可提前收敛、可恢复且由业务人员最终选版的证据驱动流程。"

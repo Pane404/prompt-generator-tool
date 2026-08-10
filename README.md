@@ -2,7 +2,7 @@
 
 ## 项目简介
 
-这是一个面向业务经理、产品经理和应用开发者的提示词迭代优化工具。用户提供业务规则、核心示例输入、期望输出，以及可选的批量测试数据，系统会围绕“生成提示词 -> 逐条测试 -> 汇总评估 -> 优化提示词”持续迭代，最终产出一份保留 `{data_source}` 占位符的高质量提示词。
+这是一个面向业务经理、产品经理和应用开发者的提示词迭代优化工具。用户提供业务规则、核心示例输入、期望输出，以及可选的批量测试数据，系统会围绕“生成提示词 -> 逐条测试 -> 汇总评估 -> 优化提示词”持续迭代，最终产出一份保留 `{data_source}` 占位符的高质量提示词。仓库同时提供 Web 小工具和独立提示词开发 Skill 两种使用形态。
 
 项目目标不是一次性生成答案，而是帮助团队沉淀可复用、可验证、可继续维护的提示词资产。
 
@@ -24,6 +24,7 @@
 - 日志只记录元信息，不记录业务规则全文、完整提示词、测试输出正文。
 - 业务经理在前端完成使用后，必须自行及时复制或下载结果到本地。
 - 当前只要求“单次任务会话互不污染”，不引入用户体系、租户体系或分布式会话机制。
+- `client_id` 只用于日志关联同一浏览器实例的请求，不代表用户身份、鉴权或租户隔离。
 
 ## 当前能力
 
@@ -42,6 +43,7 @@
 - 各流程提示词拆分为独立 YAML 文件，便于开发人员单独调整。
 - 后端记录带 `event / session_id / client_id / round / stage` 的脱敏运维日志。
 - 同步接口返回轻量 `request_id`，方便日志排查单次请求。
+- 独立 Skill 不依赖 Web 服务，支持默认五轮、批量测试最大并发 3、证据驱动优化、中断恢复和完整结果包。
 
 ## 项目结构
 
@@ -78,7 +80,7 @@ prompt-generator-tool/
 │   ├── checklist.md                          # 验收清单
 │   ├── acceptance-scenarios.md               # 验收场景与测试用例
 │   └── example-case.md                       # 可直接试跑的示例输入
-└── frontend/
+├── frontend/
     ├── index.html                            # 页面骨架
     └── assets/
         ├── css/app.css                       # 全局样式
@@ -86,6 +88,12 @@ prompt-generator-tool/
             ├── core/                         # 状态与主流程
             ├── content/                      # Markdown 与内容格式化
             └── ui/                           # 渲染器与弹窗逻辑
+└── skills/
+    └── developing-prompts/                   # 独立提示词开发 Skill
+        ├── SKILL.md                          # 智能体交互与执行入口
+        ├── scripts/                          # 固定开发 SOP 与状态恢复
+        ├── references/                       # 运行时与结果包契约
+        └── assets/                           # 固定模型提示词与本地配置结构
 ```
 
 ## 技术栈
@@ -105,6 +113,18 @@ prompt-generator-tool/
 4. 第 1 轮执行：初版提示词 + 逐条测试 + 汇总评估。
 5. 第 2 轮及以后执行：优化后提示词 + 逐条测试 + 汇总评估。
 6. 达到评分阈值或轮次上限后输出终版提示词。
+
+## 独立 Skill 开发入口
+
+`skills/developing-prompts/` 当前直接保留在本仓库中开发，无需安装到 C 盘或其他全局 Skill 目录。它不依赖 Web 服务，使用独立任务目录保存必要的中间状态和全部有效轮次。
+
+任务目录至少包含 `business-rules.md`、`core-input.md` 和 `expected-output.md`；可选加入列名为 `user_input`、`expected_output` 的 `test-cases.xlsx`。开发期模型配置由维护者预填在被忽略的 `skills/developing-prompts/assets/runtime-config.json`，真实密钥不得提交。
+
+```powershell
+python skills/developing-prompts/scripts/run_prompt_iteration.py --run-dir prompt-runs/<run_id>
+```
+
+默认最多 5 轮，只有同轮批量测试使用最大并发 3。任务中断后可在同一目录增加 `--resume` 继续；最终采用哪一轮由业务人员根据 `report.md` 和各轮产物判断。
 
 ## API
 
@@ -195,7 +215,7 @@ python -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 
 实际生效优先级：进程环境变量 > `backend/.env` > `config.py` 内置默认值。修改 `.env` 后需要重启后端服务。
 
-带 `client_id` 的请求会额外写入客户端分组日志，路径为 `backend/logs/YYYYMMDD/client_id.log`。例如 `backend/logs/20260505/client_xxx.log`。
+带 `client_id` 的请求会额外写入客户端分组日志，路径为 `backend/logs/YYYYMMDD/client_id.log`。例如 `backend/logs/20260505/client_xxx.log`。这里的 `client_id` 仅用于排查日志，不作为身份或权限机制。
 
 ## 质量要求
 
