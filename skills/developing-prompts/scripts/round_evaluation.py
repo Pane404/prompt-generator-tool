@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 
 from prompt_generation import load_fixed_model_prompt
@@ -18,6 +19,18 @@ EVALUATION_LIST_FIELDS = (
     "additional_test_suggestions",
     "next_round_focus",
 )
+EMPTY_REVIEW_MARKERS = {
+    "无",
+    "暂无",
+    "无风险",
+    "无明显风险",
+    "无过拟合",
+    "无明显过拟合",
+    "none",
+    "n/a",
+    "na",
+    "not applicable",
+}
 
 
 def build_evaluation_model_prompt(
@@ -39,6 +52,7 @@ def build_evaluation_model_prompt(
         expected_output=inputs.expected_output,
         current_prompt=candidate_prompt,
         test_results="\n\n".join(test_blocks),
+        review_notes=inputs.review_notes or "（无新增业务复核反馈）",
     )
 
 
@@ -58,21 +72,35 @@ def _extract_json_object(content: str) -> dict[str, object]:
 
 
 def _normalize_string_list(
-    value: object, field_name: str, *, limit: int | None = None
+    value: object,
+    field_name: str,
+    *,
+    limit: int | None = None,
+    drop_empty_markers: bool = False,
 ) -> list[str]:
     if isinstance(value, str):
         value = [value]
     if not isinstance(value, list):
         raise ValueError(f"评估字段 {field_name} 必须是数组")
     normalized = [str(item).strip() for item in value if str(item).strip()]
+    if drop_empty_markers:
+        normalized = [
+            item
+            for item in normalized
+            if item.lower().rstrip("。.!！") not in EMPTY_REVIEW_MARKERS
+        ]
     return normalized[:limit] if limit is not None else normalized
 
 
 def _normalize_evaluation(payload: dict[str, object]) -> dict[str, object]:
     try:
+        if isinstance(payload.get("score"), bool):
+            raise ValueError("score 不能是布尔值")
         score = float(payload["score"])
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError("评估结果缺少有效 score") from exc
+    if not math.isfinite(score):
+        raise ValueError("评估结果缺少有限数值 score")
     return {
         "schema_version": EVALUATION_SCHEMA_VERSION,
         "score": min(max(score, 0.0), 10.0),
@@ -80,13 +108,21 @@ def _normalize_evaluation(payload: dict[str, object]) -> dict[str, object]:
         "strengths_to_preserve": _normalize_string_list(
             payload.get("strengths_to_preserve", []), "strengths_to_preserve"
         ),
-        "suggestions": _normalize_string_list(payload.get("suggestions", []), "suggestions"),
-        "boundary_conditions": _normalize_string_list(
-            payload.get("boundary_conditions", []), "boundary_conditions"
+        "suggestions": _normalize_string_list(
+            payload.get("suggestions", []), "suggestions"
         ),
-        "risks": _normalize_string_list(payload.get("risks", []), "risks"),
+        "boundary_conditions": _normalize_string_list(
+            payload.get("boundary_conditions", []),
+            "boundary_conditions",
+            drop_empty_markers=True,
+        ),
+        "risks": _normalize_string_list(
+            payload.get("risks", []), "risks", drop_empty_markers=True
+        ),
         "overfitting_signals": _normalize_string_list(
-            payload.get("overfitting_signals", []), "overfitting_signals"
+            payload.get("overfitting_signals", []),
+            "overfitting_signals",
+            drop_empty_markers=True,
         ),
         "additional_test_suggestions": _normalize_string_list(
             payload.get("additional_test_suggestions", []),
@@ -107,7 +143,10 @@ def normalize_saved_evaluation(payload: object) -> dict[str, object] | None:
         return None
     if payload.get("schema_version") != EVALUATION_SCHEMA_VERSION:
         return None
-    if any(field not in payload or not isinstance(payload[field], list) for field in EVALUATION_LIST_FIELDS):
+    if any(
+        field not in payload or not isinstance(payload[field], list)
+        for field in EVALUATION_LIST_FIELDS
+    ):
         return None
     try:
         return _normalize_evaluation(payload)

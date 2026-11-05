@@ -35,6 +35,7 @@ tmp/
 uploads/
 .pytest_cache/
 .pytest-tmp/
+/prompt-runs/
 
 # Frontend build artifacts (if any)
 node_modules/

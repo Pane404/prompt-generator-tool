@@ -46,14 +46,8 @@ def write_round_change_artifacts(
             "source": "optimized" if focus else "stability_confirmation",
             "focus": list(focus or []),
             "changed": previous_prompt != candidate_prompt,
-            "added_lines": sum(
-                line.startswith("+") and not line.startswith("+++")
-                for line in diff_lines
-            ),
-            "removed_lines": sum(
-                line.startswith("-") and not line.startswith("---")
-                for line in diff_lines
-            ),
+            "added_lines": sum(line.startswith("+") for line in diff_lines[2:]),
+            "removed_lines": sum(line.startswith("-") for line in diff_lines[2:]),
             "diff_file": f"rounds/round-{round_number:03d}/prompt.diff",
         }
     atomic_write_json(paths["changes"], change_set)

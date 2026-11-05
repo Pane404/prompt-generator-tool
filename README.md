@@ -121,10 +121,14 @@ prompt-generator-tool/
 任务目录至少包含 `business-rules.md`、`core-input.md` 和 `expected-output.md`；可选加入列名为 `user_input`、`expected_output` 的 `test-cases.xlsx`。开发期模型配置由维护者预填在被忽略的 `skills/developing-prompts/assets/runtime-config.json`，真实密钥不得提交。
 
 ```powershell
-python skills/developing-prompts/scripts/run_prompt_iteration.py --run-dir prompt-runs/<run_id>
+python skills/developing-prompts/scripts/run_prompt_iteration.py `
+  --run-dir prompt-runs/<run_id> `
+  --pause-on-review-signals
 ```
 
-默认最多 5 轮，只有同轮批量测试使用最大并发 3。任务中断后可在同一目录增加 `--resume` 继续；最终采用哪一轮由业务人员根据 `report.md` 和各轮产物判断。
+默认最多 5 轮，只有同轮批量测试使用最大并发 3。发现有事实依据的风险、过拟合或明确待确认边界时先停下来让业务人员判断，暂停策略会随任务状态保存；确认后在同一目录使用 `--resume` 继续并沿用原计划轮数。若业务修改了输入，使用 `fork_prompt_run.py` 派生新任务；最终采用哪一轮由业务人员根据 `report.md` 顶部摘要和各轮产物判断。
+
+恢复时通过内容摘要避免旧测试或旧评估污染新候选版；缺失、损坏的评估可单独修复。连续派生保留历次业务反馈，报告分别显示实际文本变更与修改目标。结果目录默认留在当前工作区，`prompt-runs/` 和真实运行配置均不提交到 Git。
 
 ## API
 

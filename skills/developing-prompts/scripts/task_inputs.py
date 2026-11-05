@@ -18,6 +18,7 @@ class RunInputs:
     core_input: str
     expected_output: str
     test_cases: list[TestCase]
+    review_notes: str = ""
 
 
 def _read_required_text(run_dir: Path, filename: str) -> str:
@@ -32,11 +33,17 @@ def _read_required_text(run_dir: Path, filename: str) -> str:
 
 def load_run_inputs(run_dir: Path) -> RunInputs:
     test_cases_path = run_dir / "test-cases.xlsx"
+    review_notes_path = run_dir / "review-notes.md"
     return RunInputs(
         business_rules=_read_required_text(run_dir, "business-rules.md"),
         core_input=_read_required_text(run_dir, "core-input.md"),
         expected_output=_read_required_text(run_dir, "expected-output.md"),
         test_cases=load_excel_test_cases(test_cases_path) if test_cases_path.is_file() else [],
+        review_notes=(
+            review_notes_path.read_text(encoding="utf-8").strip()
+            if review_notes_path.is_file()
+            else ""
+        ),
     )
 
 
@@ -92,6 +99,7 @@ def compute_input_digest(run_dir: Path) -> str:
         "core-input.md",
         "expected-output.md",
         "test-cases.xlsx",
+        "review-notes.md",
     ):
         path = run_dir / filename
         digest.update(filename.encode("utf-8"))

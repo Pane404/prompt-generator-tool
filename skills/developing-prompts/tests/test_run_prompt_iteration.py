@@ -31,6 +31,19 @@ def load_runner():
     return module
 
 
+def load_forker():
+    path = SKILL_ROOT / "scripts" / "fork_prompt_run.py"
+    if not path.exists():
+        raise AssertionError(f"fork script is required: {path}")
+    spec = importlib.util.spec_from_file_location("fork_prompt_run", path)
+    if spec is None or spec.loader is None:
+        raise AssertionError("unable to load fork module")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def require_attr(module, name: str):
     if not hasattr(module, name):
         raise AssertionError(f"runner must define {name}")
@@ -59,9 +72,9 @@ class SkillPackageContractTests(unittest.TestCase):
         skill_text = (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8")
         description = skill_text.split("---", 2)[1]
 
-        self.assertIn("生成提示词", description)
-        self.assertIn("优化 Prompt", description)
-        self.assertIn("根据样例", description)
+        self.assertIn("开发、验证或改进可复用业务提示词", description)
+        self.assertIn("不适用于一次性改写", description)
+        self.assertNotIn("最多五轮", description)
 
 
 class PromptContractTests(unittest.TestCase):
@@ -83,7 +96,9 @@ class PromptContractTests(unittest.TestCase):
         self.assertEqual([], runner.validate_candidate_prompt(valid_prompt))
         self.assertIn(
             "缺少字面量占位符 {data_source}",
-            runner.validate_candidate_prompt(valid_prompt.replace("{data_source}", "订单数据")),
+            runner.validate_candidate_prompt(
+                valid_prompt.replace("{data_source}", "订单数据")
+            ),
         )
         self.assertIn(
             "字面量占位符 {data_source} 必须且只能出现一次",
@@ -168,7 +183,9 @@ class PromptContractTests(unittest.TestCase):
         parser = runner.build_argument_parser()
         args = parser.parse_args(["--run-dir", "prompt-runs/demo"])
 
-        self.assertEqual(5, args.rounds)
+        self.assertIsNone(args.rounds)
+        self.assertEqual(5, runner._resolve_rounds(args.rounds))
+        self.assertEqual(8, runner._resolve_rounds(None, {"rounds_requested": 8}))
         self.assertFalse(hasattr(args, "base_url"))
         self.assertFalse(hasattr(args, "model"))
         self.assertFalse(hasattr(args, "api_key_env"))
@@ -245,6 +262,24 @@ class PromptContractTests(unittest.TestCase):
         self.assertEqual([], evaluation["additional_test_suggestions"])
         self.assertEqual([], evaluation["next_round_focus"])
 
+    def test_empty_review_markers_are_normalized_to_empty_lists(self):
+        runner = load_runner()
+        evaluation = runner.parse_evaluation(
+            json.dumps(
+                {
+                    "score": 7,
+                    "boundary_conditions": ["无。"],
+                    "risks": ["无明显风险"],
+                    "overfitting_signals": ["暂无"],
+                },
+                ensure_ascii=False,
+            )
+        )
+
+        self.assertEqual([], evaluation["boundary_conditions"])
+        self.assertEqual([], evaluation["risks"])
+        self.assertEqual([], evaluation["overfitting_signals"])
+
     def test_saved_evaluation_requires_current_schema_and_all_fields(self):
         runner = load_runner()
         legacy = {"score": 6.0}
@@ -266,7 +301,9 @@ class PromptContractTests(unittest.TestCase):
         )
 
         self.assertIsNone(runner.normalize_saved_evaluation(legacy))
-        self.assertEqual(1, runner.normalize_saved_evaluation(current)["schema_version"])
+        self.assertEqual(
+            1, runner.normalize_saved_evaluation(current)["schema_version"]
+        )
 
     def test_evaluation_prompt_separates_prompt_edits_from_new_test_ideas(self):
         runner = load_runner()
@@ -355,9 +392,29 @@ class InputAndModelClientTests(unittest.TestCase):
         self.assertEqual("固定业务规则", bundle.business_rules)
         self.assertEqual("核心输入", bundle.core_input)
         self.assertEqual("核心期望", bundle.expected_output)
+        self.assertEqual("", bundle.review_notes)
         self.assertEqual([], bundle.test_cases)
 
-    def test_initial_model_prompt_uses_fixed_template_and_keeps_runtime_placeholder(self):
+    def test_review_notes_are_loaded_and_sent_to_generation(self):
+        runner = load_runner()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            run_dir = Path(temp_dir)
+            (run_dir / "business-rules.md").write_text("固定业务规则", encoding="utf-8")
+            (run_dir / "core-input.md").write_text("核心输入", encoding="utf-8")
+            (run_dir / "expected-output.md").write_text("核心期望", encoding="utf-8")
+            (run_dir / "review-notes.md").write_text(
+                "必须保留 error_code 字段", encoding="utf-8"
+            )
+
+            bundle = require_attr(runner, "load_run_inputs")(run_dir)
+            prompt = require_attr(runner, "build_initial_model_prompt")(bundle)
+
+        self.assertEqual("必须保留 error_code 字段", bundle.review_notes)
+        self.assertIn("必须保留 error_code 字段", prompt)
+
+    def test_initial_model_prompt_uses_fixed_template_and_keeps_runtime_placeholder(
+        self,
+    ):
         runner = load_runner()
         bundle = require_attr(runner, "RunInputs")(
             business_rules="规则 A",
@@ -592,6 +649,7 @@ class InputAndModelClientTests(unittest.TestCase):
         existing = [
             {
                 "index": 1,
+                "prompt_digest": runner.prompt_digest("## 数据源\n{data_source}"),
                 "status": "completed",
                 "user_input": "输入 1",
                 "expected_output": "期望 1",
@@ -639,7 +697,7 @@ class InputAndModelClientTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "api_key"):
                 runner.load_runtime_config(config_path)
 
-    def test_excel_rows_feed_initial_generation_and_replace_core_test_set(self):
+    def test_excel_rows_feed_initial_generation_and_core_case_is_tested_first(self):
         runner = load_runner()
         try:
             from openpyxl import Workbook
@@ -658,13 +716,18 @@ class InputAndModelClientTests(unittest.TestCase):
                 sheet.append(["user_input", "expected_output"])
                 sheet.append(["批量输入 1", "批量期望 1"])
                 sheet.append(["批量输入 2", "批量期望 2"])
+                sheet.append(["核心输入", "核心期望"])
                 workbook.save(run_dir / "test-cases.xlsx")
 
             bundle = runner.load_run_inputs(run_dir)
             initial_prompt = runner.build_initial_model_prompt(bundle)
 
-        self.assertEqual(2, len(bundle.test_cases))
-        self.assertEqual("批量输入 1", bundle.test_cases[0].user_input)
+        test_cases = runner._build_test_cases(bundle)
+
+        self.assertEqual(3, len(bundle.test_cases))
+        self.assertEqual(3, len(test_cases))
+        self.assertEqual("核心输入", test_cases[0].user_input)
+        self.assertEqual("批量输入 1", test_cases[1].user_input)
         self.assertIn("批量输入 1", initial_prompt)
         self.assertIn("批量期望 2", initial_prompt)
         self.assertIn("<批量样例>", initial_prompt)
@@ -750,7 +813,9 @@ class WorkflowTests(unittest.TestCase):
                 resume=False,
             )
 
-            stored = json.loads((run_dir / "task-state.json").read_text(encoding="utf-8"))
+            stored = json.loads(
+                (run_dir / "task-state.json").read_text(encoding="utf-8")
+            )
             report = (run_dir / "report.md").read_text(encoding="utf-8")
             latest = (run_dir / "latest-prompt.md").read_text(encoding="utf-8")
             round_files_exist = all(
@@ -784,6 +849,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.VALID_PROMPT_2.strip(), latest.strip())
         self.assertIn("## 第 1 轮", report)
         self.assertIn("## 第 2 轮", report)
+        self.assertIn("## 轮次对比摘要", report)
         self.assertIn("模型输出 1", report)
         self.assertIn("边界 B", report)
         self.assertIn("测试 1：证据 B", report)
@@ -801,6 +867,413 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("````text\n模型输出 1\n````", report)
         self.assertNotIn("{data_source}", client.prompts[1])
         self.assertIn("测试订单 A", client.prompts[1])
+        self.assertNotIn("prompt_digest", client.prompts[3])
+        self.assertNotIn("artifact_digest", client.prompts[3])
+
+    def test_batch_cache_is_bound_to_prompt_and_valid_output(self):
+        runner = load_runner()
+        cases = [runner.TestCase(user_input="输入 A", expected_output="期望 A")]
+        first = runner.run_test_batch(
+            self.VALID_PROMPT_1, cases, self.SequenceClient(["旧输出"])
+        )
+        for candidate, existing in (
+            (self.VALID_PROMPT_2, first),
+            (self.VALID_PROMPT_1, [dict(first[0], index="错误序号")]),
+            (self.VALID_PROMPT_1, [dict(first[0], generated_output=None)]),
+            (self.VALID_PROMPT_1, [dict(first[0], prompt_digest=None)]),
+        ):
+            with self.subTest(existing=existing):
+                client = self.SequenceClient(["新输出"])
+                result = runner.run_test_batch(
+                    candidate, cases, client, existing_results=existing
+                )
+                self.assertEqual("新输出", result[0]["generated_output"])
+                self.assertEqual([], client.responses)
+
+    def test_nonfinite_evaluation_scores_are_rejected(self):
+        runner = load_runner()
+        for score in (float("nan"), float("inf"), float("-inf"), True):
+            with self.subTest(score=score), self.assertRaisesRegex(ValueError, "score"):
+                runner.parse_evaluation(self.evaluation(score, "A"))
+
+    def test_resume_changed_candidate_retests_before_evaluating(self):
+        runner = load_runner()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            run_dir = self.create_run_dir(temp_dir)
+            with self.assertRaisesRegex(RuntimeError, "评估中断"):
+                runner.execute_workflow(
+                    run_dir=run_dir,
+                    base_url="https://example.test/v1",
+                    model="example-model",
+                    rounds=1,
+                    resume=False,
+                    client=self.SequenceClient(
+                        [self.VALID_PROMPT_1, "旧提示词输出", RuntimeError("评估中断")]
+                    ),
+                )
+            paths = runner.round_artifact_paths(run_dir, 1)
+            paths["prompt"].write_text(self.VALID_PROMPT_2, encoding="utf-8")
+            client = self.SequenceClient(["新提示词输出", self.evaluation(8.0, "新")])
+            state = runner.execute_workflow(
+                run_dir=run_dir,
+                base_url="https://example.test/v1",
+                model="example-model",
+                rounds=None,
+                resume=True,
+                client=client,
+            )
+            self.assertEqual(1, state["completed_rounds"])
+            self.assertEqual(2, len(client.prompts))
+            self.assertIn("新提示词输出", client.prompts[1])
+            self.assertNotIn("旧提示词输出", client.prompts[1])
+
+    def test_resume_corrupt_partial_tests_retries_tests(self):
+        runner = load_runner()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            run_dir = self.create_run_dir(temp_dir)
+            with self.assertRaises(RuntimeError):
+                runner.execute_workflow(
+                    run_dir=run_dir,
+                    base_url="https://example.test/v1",
+                    model="example-model",
+                    rounds=1,
+                    resume=False,
+                    client=self.SequenceClient(
+                        [self.VALID_PROMPT_1, "旧输出", RuntimeError("评估中断")]
+                    ),
+                )
+            runner.round_artifact_paths(run_dir, 1)["tests"].write_text(
+                "[", encoding="utf-8"
+            )
+            client = self.SequenceClient(["恢复输出", self.evaluation(8.0, "恢复")])
+            state = runner.execute_workflow(
+                run_dir=run_dir,
+                base_url="https://example.test/v1",
+                model="example-model",
+                rounds=None,
+                resume=True,
+                client=client,
+            )
+            self.assertEqual("completed", state["status"])
+            self.assertEqual(2, len(client.prompts))
+
+    def test_resume_completed_run_repairs_corrupt_evaluation(self):
+        runner = load_runner()
+        for damage in ("{", None):
+            with self.subTest(damage=damage), tempfile.TemporaryDirectory() as temp_dir:
+                run_dir = self.create_run_dir(temp_dir)
+                runner.execute_workflow(
+                    run_dir=run_dir,
+                    base_url="https://example.test/v1",
+                    model="example-model",
+                    rounds=1,
+                    resume=False,
+                    client=self.SequenceClient(
+                        [self.VALID_PROMPT_1, "完整输出", self.evaluation(7.5, "A")]
+                    ),
+                )
+                path = runner.round_artifact_paths(run_dir, 1)["evaluation"]
+                if damage is None:
+                    path.unlink()
+                else:
+                    path.write_text(damage, encoding="utf-8")
+                client = self.SequenceClient([self.evaluation(8.0, "恢复")])
+                state = runner.execute_workflow(
+                    run_dir=run_dir,
+                    base_url="https://example.test/v1",
+                    model="example-model",
+                    rounds=None,
+                    resume=True,
+                    client=client,
+                )
+                self.assertEqual("completed", state["status"])
+                self.assertEqual(1, len(client.prompts))
+                self.assertIn("完整输出", client.prompts[0])
+                self.assertIn(
+                    "证据 恢复", (run_dir / "report.md").read_text(encoding="utf-8")
+                )
+
+    def test_changed_test_evidence_invalidates_cached_evaluation(self):
+        runner = load_runner()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            run_dir = self.create_run_dir(temp_dir)
+            runner.execute_workflow(
+                run_dir=run_dir,
+                base_url="https://example.test/v1",
+                model="example-model",
+                rounds=1,
+                resume=False,
+                client=self.SequenceClient(
+                    [self.VALID_PROMPT_1, "旧证据", self.evaluation(7.5, "旧")]
+                ),
+            )
+            path = runner.round_artifact_paths(run_dir, 1)["tests"]
+            tests = json.loads(path.read_text(encoding="utf-8"))
+            tests[0]["generated_output"] = "变更后的证据"
+            path.write_text(json.dumps(tests, ensure_ascii=False), encoding="utf-8")
+            client = self.SequenceClient([self.evaluation(8.0, "新")])
+            runner.execute_workflow(
+                run_dir=run_dir,
+                base_url="https://example.test/v1",
+                model="example-model",
+                rounds=None,
+                resume=True,
+                client=client,
+            )
+            self.assertEqual(1, len(client.prompts))
+            self.assertIn("变更后的证据", client.prompts[0])
+
+    def test_failed_evaluation_recovery_preserves_original_error(self):
+        runner = load_runner()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            run_dir = self.create_run_dir(temp_dir)
+            runner.execute_workflow(
+                run_dir=run_dir,
+                base_url="https://example.test/v1",
+                model="example-model",
+                rounds=1,
+                resume=False,
+                client=self.SequenceClient(
+                    [self.VALID_PROMPT_1, "完整输出", self.evaluation(7.5, "A")]
+                ),
+            )
+            runner.round_artifact_paths(run_dir, 1)["evaluation"].write_text(
+                "{", encoding="utf-8"
+            )
+            with self.assertRaisesRegex(RuntimeError, "模型不可用"):
+                runner.execute_workflow(
+                    run_dir=run_dir,
+                    base_url="https://example.test/v1",
+                    model="example-model",
+                    rounds=None,
+                    resume=True,
+                    client=self.SequenceClient([RuntimeError("模型不可用")]),
+                )
+            state = json.loads(
+                (run_dir / "task-state.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual("模型不可用", state["last_error"])
+            self.assertEqual(1, state["completed_rounds"])
+
+    def test_report_distinguishes_focus_from_actual_changes(self):
+        runner = load_runner()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            run_dir = self.create_run_dir(temp_dir)
+            runner.execute_workflow(
+                run_dir=run_dir,
+                base_url="https://example.test/v1",
+                model="example-model",
+                rounds=2,
+                resume=False,
+                client=self.SequenceClient(
+                    [
+                        self.VALID_PROMPT_1,
+                        "输出 1",
+                        self.evaluation(7.5, "A"),
+                        self.VALID_PROMPT_1,
+                        "输出 2",
+                        self.evaluation(8.0, "B"),
+                    ]
+                ),
+            )
+            table = (
+                (run_dir / "report.md")
+                .read_text(encoding="utf-8")
+                .split("### 待业务确认事项")[0]
+            )
+            self.assertIn("初版生成", table)
+            self.assertIn("无文本变更", table)
+            self.assertIn("修改目标", table)
+            self.assertIn("焦点 A", table)
+
+    def test_successive_forks_preserve_previous_feedback(self):
+        runner = load_runner()
+        forker = load_forker()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = self.create_run_dir(root)
+            notes = root / "review.md"
+            notes.write_text("空输入返回错误", encoding="utf-8")
+            for directory, suffix in ((source, "A"), (root / "derived", "B")):
+                if suffix == "B":
+                    forker.fork_prompt_run(
+                        source_run_dir=source,
+                        target_run_dir=directory,
+                        review_notes_file=notes,
+                    )
+                runner.execute_workflow(
+                    run_dir=directory,
+                    base_url="https://example.test/v1",
+                    model="example-model",
+                    rounds=1,
+                    resume=False,
+                    client=self.SequenceClient(
+                        [self.VALID_PROMPT_1, "输出", self.evaluation(7.5, suffix)]
+                    ),
+                )
+            old_notes = (directory / "review-notes.md").read_text(encoding="utf-8")
+            notes.write_text("修订：空输入返回空数组", encoding="utf-8")
+            final = root / "final"
+            forker.fork_prompt_run(
+                source_run_dir=directory, target_run_dir=final, review_notes_file=notes
+            )
+            combined = (final / "review-notes.md").read_text(encoding="utf-8")
+            self.assertIn("空输入返回错误", combined)
+            self.assertIn("修订：空输入返回空数组", combined)
+            self.assertLess(combined.index("空输入返回错误"), combined.index("修订："))
+            self.assertEqual(
+                old_notes, (directory / "review-notes.md").read_text(encoding="utf-8")
+            )
+
+    def test_fork_rejects_missing_required_input_without_creating_target(self):
+        runner = load_runner()
+        forker = load_forker()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = self.create_run_dir(root)
+            runner.execute_workflow(
+                run_dir=source,
+                base_url="https://example.test/v1",
+                model="example-model",
+                rounds=1,
+                resume=False,
+                client=self.SequenceClient(
+                    [self.VALID_PROMPT_1, "输出", self.evaluation(7.5, "A")]
+                ),
+            )
+            (source / "core-input.md").unlink()
+            notes = root / "review.md"
+            notes.write_text("补充规则", encoding="utf-8")
+            target = root / "derived"
+            with self.assertRaisesRegex(ValueError, "core-input.md"):
+                forker.fork_prompt_run(
+                    source_run_dir=source,
+                    target_run_dir=target,
+                    review_notes_file=notes,
+                )
+            self.assertFalse(target.exists())
+
+    def test_diff_counts_content_starting_with_header_markers(self):
+        runner = load_runner()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            changes = runner.write_round_change_artifacts(
+                Path(temp_dir),
+                2,
+                self.VALID_PROMPT_1 + "+++\n",
+                previous_prompt=self.VALID_PROMPT_1 + "---\n",
+                focus=["修改分隔符"],
+            )
+            self.assertEqual(1, changes["added_lines"])
+            self.assertEqual(1, changes["removed_lines"])
+
+    def test_review_signal_pauses_and_resume_continues(self):
+        runner = load_runner()
+        first_client = self.SequenceClient(
+            [
+                self.VALID_PROMPT_1,
+                "模型输出 1",
+                self.evaluation(7.5, "A"),
+                "unused",
+            ]
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            run_dir = self.create_run_dir(temp_dir)
+            progress: list[dict[str, object]] = []
+            checkpoint = runner.execute_workflow(
+                run_dir=run_dir,
+                base_url="https://example.test/v1",
+                model="example-model",
+                rounds=3,
+                client=first_client,
+                resume=False,
+                pause_on_review_signals=True,
+                on_progress=progress.append,
+            )
+
+            self.assertEqual("review_required", checkpoint["status"])
+            self.assertEqual(1, checkpoint["completed_rounds"])
+            self.assertEqual("review", checkpoint["current_stage"])
+            self.assertIn("test", {event["stage"] for event in progress})
+            self.assertIn("evaluate", {event["stage"] for event in progress})
+
+            resumed = runner.execute_workflow(
+                run_dir=run_dir,
+                base_url="https://example.test/v1",
+                model="example-model",
+                rounds=None,
+                client=self.SequenceClient(
+                    [
+                        self.VALID_PROMPT_2,
+                        "模型输出 2",
+                        self.evaluation(8.2, "B"),
+                    ]
+                ),
+                resume=True,
+            )
+            self.assertEqual("review_required", resumed["status"])
+            self.assertEqual(2, resumed["completed_rounds"])
+            self.assertTrue(resumed["pause_on_review_signals"])
+            self.assertTrue((run_dir / "selection-notes.md").is_file())
+
+    def test_plain_boundary_and_test_suggestion_do_not_force_review(self):
+        runner = load_runner()
+
+        self.assertFalse(
+            runner._has_review_signals(
+                {
+                    "boundary_conditions": ["边界 A"],
+                    "risks": ["无明显风险"],
+                    "overfitting_signals": ["暂无"],
+                    "additional_test_suggestions": ["补测 B"],
+                }
+            )
+        )
+        self.assertTrue(
+            runner._has_review_signals(
+                {
+                    "boundary_conditions": ["字段含义待确认"],
+                    "risks": [],
+                    "overfitting_signals": [],
+                }
+            )
+        )
+
+    def test_fork_run_copies_inputs_and_records_business_feedback(self):
+        runner = load_runner()
+        forker = load_forker()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = self.create_run_dir(root)
+            runner.execute_workflow(
+                run_dir=source,
+                base_url="https://example.test/v1",
+                model="example-model",
+                rounds=1,
+                client=self.SequenceClient(
+                    [self.VALID_PROMPT_1, "模型输出 1", self.evaluation(7.5, "A")]
+                ),
+                resume=False,
+            )
+            notes = root / "review.md"
+            notes.write_text("补充：空输入必须返回明确错误", encoding="utf-8")
+            target = root / "derived-run"
+
+            metadata = forker.fork_prompt_run(
+                source_run_dir=source,
+                target_run_dir=target,
+                review_notes_file=notes,
+            )
+
+            self.assertEqual(source.name, metadata["parent_run_id"])
+            self.assertEqual(
+                "补充：空输入必须返回明确错误",
+                (target / "review-notes.md").read_text(encoding="utf-8").strip(),
+            )
+            self.assertEqual(
+                (source / "business-rules.md").read_text(encoding="utf-8"),
+                (target / "business-rules.md").read_text(encoding="utf-8"),
+            )
+            self.assertTrue((target / "parent-run.json").is_file())
 
     def test_two_consecutive_empty_focus_rounds_stop_without_optimizer_call(self):
         runner = load_runner()
@@ -973,7 +1446,9 @@ class WorkflowTests(unittest.TestCase):
                     resume=False,
                 )
 
-            stored = json.loads((run_dir / "task-state.json").read_text(encoding="utf-8"))
+            stored = json.loads(
+                (run_dir / "task-state.json").read_text(encoding="utf-8")
+            )
 
         self.assertEqual("failed", stored["status"])
         self.assertEqual(1, stored["completed_rounds"])
@@ -1001,7 +1476,9 @@ class WorkflowTests(unittest.TestCase):
                 ),
                 resume=False,
             )
-            (run_dir / "business-rules.md").write_text("已修改业务规则", encoding="utf-8")
+            (run_dir / "business-rules.md").write_text(
+                "已修改业务规则", encoding="utf-8"
+            )
 
             with self.assertRaisesRegex(ValueError, "输入文档已发生变化"):
                 execute_workflow(

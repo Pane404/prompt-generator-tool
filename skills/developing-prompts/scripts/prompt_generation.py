@@ -25,6 +25,7 @@ def build_initial_model_prompt(inputs: RunInputs) -> str:
         core_input=inputs.core_input,
         expected_output=inputs.expected_output,
         batch_examples_section=_format_batch_examples(inputs.test_cases),
+        review_notes=inputs.review_notes or "（无新增业务复核反馈）",
     )
 
 
@@ -52,13 +53,25 @@ def build_optimization_model_prompt(
     test_results: list[dict[str, object]],
     evaluation: dict[str, object],
 ) -> str:
+    model_test_results = [
+        {
+            key: item[key]
+            for key in ("index", "user_input", "expected_output", "generated_output")
+            if key in item
+        }
+        for item in test_results
+    ]
+    model_evaluation = {
+        key: value for key, value in evaluation.items() if key != "artifact_digest"
+    }
     return load_fixed_model_prompt("optimization").substitute(
         business_rules=inputs.business_rules,
         core_input=inputs.core_input,
         expected_output=inputs.expected_output,
         current_prompt=previous_prompt,
-        test_results=json.dumps(test_results, ensure_ascii=False, indent=2),
-        evaluation=json.dumps(evaluation, ensure_ascii=False, indent=2),
+        test_results=json.dumps(model_test_results, ensure_ascii=False, indent=2),
+        evaluation=json.dumps(model_evaluation, ensure_ascii=False, indent=2),
+        review_notes=inputs.review_notes or "（无新增业务复核反馈）",
     )
 
 
@@ -89,7 +102,9 @@ def validate_candidate_prompt(prompt: str) -> list[str]:
     if len(section_matches) == len(REQUIRED_SECTIONS) and not any(
         issue.startswith("章节重复：") for issue in issues
     ):
-        actual_order = sorted(REQUIRED_SECTIONS, key=lambda item: section_matches[item].start())
+        actual_order = sorted(
+            REQUIRED_SECTIONS, key=lambda item: section_matches[item].start()
+        )
         if tuple(actual_order) != REQUIRED_SECTIONS:
             issues.append("章节顺序必须为：角色、任务目标、数据源、任务要求、输出格式")
 
@@ -102,7 +117,9 @@ def validate_candidate_prompt(prompt: str) -> list[str]:
         placeholder_position = prompt.index("{data_source}")
         data_match = section_matches["数据源"]
         following_starts = [
-            match.start() for _, match in all_matches if match.start() > data_match.start()
+            match.start()
+            for _, match in all_matches
+            if match.start() > data_match.start()
         ]
         data_end = min(following_starts, default=len(prompt))
         if not data_match.end() <= placeholder_position < data_end:

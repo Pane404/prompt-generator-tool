@@ -65,6 +65,7 @@ def new_task_state(
     model: str,
     rounds: int,
     input_digest: str,
+    pause_on_review_signals: bool = False,
 ) -> dict[str, object]:
     now = utc_now()
     return {
@@ -75,6 +76,7 @@ def new_task_state(
         "model": model,
         "input_digest": input_digest,
         "rounds_requested": rounds,
+        "pause_on_review_signals": pause_on_review_signals,
         "completed_rounds": 0,
         "current_round": 0,
         "current_stage": "prepare",
